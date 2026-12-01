@@ -62,6 +62,10 @@ const receivePdfs: RequestHandler = (req, res, next) => {
 const confirmedInvoice = UpdateInvoiceBody.extend(ExtractPreviewResponseItem.omit({
   status: true, error: true,
 }).shape).extend({
+  // Preview amounts are unbounded extraction results, not safe database inputs.
+  bruttoBetrag: UpdateInvoiceBody.shape.bruttoBetrag,
+  nettoBetrag: UpdateInvoiceBody.shape.nettoBetrag,
+  steuerBetrag: UpdateInvoiceBody.shape.steuerBetrag,
   status: ExtractPreviewResponseItem.shape.status.extract(["success"]).optional(),
   error: ExtractPreviewResponseItem.shape.error.refine(value => value === null).optional(),
 });

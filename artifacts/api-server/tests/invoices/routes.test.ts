@@ -367,11 +367,34 @@ test("invoice routes preserve existing data and atomically save validated upload
   assert.equal((await upload([{ content: "%PDF-valid" }, { content: "broken" }])).status, 422);
   assert.deepEqual((await request()).body, before);
   // A database failure in the second row must roll back the entire batch.
-  assert.equal((await request("/upload-confirmed", "POST", [
-    { dateiname: "valid.pdf", bruttoBetrag: 10 },
-    { dateiname: "overflow.pdf", bruttoBetrag: 1e15 },
-  ])).status, 500);
-  assert.deepEqual((await request()).body, before);
+  await client.query(`
+    CREATE TEMP SEQUENCE confirmed_insert_attempts;
+    CREATE FUNCTION pg_temp.fail_second_confirmed_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF nextval('pg_temp.confirmed_insert_attempts') = 2 THEN
+        RAISE EXCEPTION 'Intentional confirmed import failure';
+      END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER fail_second_confirmed_insert BEFORE INSERT ON pg_temp.invoices
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_second_confirmed_insert();
+  `);
+  try {
+    const failed = await request("/upload-confirmed", "POST", [
+      { dateiname: "valid.pdf", bruttoBetrag: 10 },
+      { dateiname: "database-failure.pdf", bruttoBetrag: 20 },
+    ]);
+    assert.equal(failed.status, 500);
+    assert.match(failed.body.error, /Intentional confirmed import failure/);
+    assert.equal((await client.query("SELECT last_value FROM pg_temp.confirmed_insert_attempts")).rows[0].last_value, "2");
+    assert.deepEqual((await request()).body, before);
+  } finally {
+    await client.query(`
+      DROP TRIGGER fail_second_confirmed_insert ON pg_temp.invoices;
+      DROP FUNCTION pg_temp.fail_second_confirmed_insert();
+      DROP SEQUENCE pg_temp.confirmed_insert_attempts;
+    `);
+  }
   const batch = await request("/upload-confirmed", "POST", [
     { dateiname: "minimal.pdf" },
     { dateiname: "zero.pdf", bruttoBetrag: 0, waehrung: null },
@@ -559,6 +582,55 @@ test("single invoice updates reject invalid tax and booking values without chang
   } finally {
     await request(path, "DELETE");
   }
+});
+
+test("confirmed imports reject oversized amounts atomically with field paths and accept signed bounds", async () => {
+  const keys = ["bruttoBetrag", "nettoBetrag", "steuerBetrag"];
+  const snapshot = async () => (await client.query("SELECT * FROM pg_temp.invoices ORDER BY id")).rows;
+  const before = await snapshot();
+  const insert = mock.method(db, "insert");
+  try {
+    for (const key of keys) {
+      for (const value of [-10000000000, 10000000000, -1e100, 1e100,
+        -9999999999.999, 9999999999.999]) {
+        for (const invalidIndex of [0, 1]) {
+          const batch = [{ dateiname: "valid.pdf", bruttoBetrag: 10 }, { dateiname: "valid.pdf" }];
+          batch[invalidIndex] = { dateiname: "invalid.pdf", [key]: value };
+          const result = await request("/upload-confirmed", "POST", batch);
+          assert.equal(result.status, 400, `${key}=${value}`);
+          const issues = JSON.parse(result.body.error);
+          assert.ok(issues.some((issue: { path: unknown[] }) =>
+            issue.path[0] === invalidIndex && issue.path[1] === key));
+          assert.deepEqual(await snapshot(), before);
+        }
+      }
+      for (const value of ["1e400", "-1e400"]) {
+        const result = await fetch(url + "/upload-confirmed", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: `[{"dateiname":"valid.pdf"},{"dateiname":"invalid.pdf","${key}":${value}}]`,
+        });
+        assert.equal(result.status, 400);
+        assert.match((await result.json()).error, new RegExp(key));
+        assert.deepEqual(await snapshot(), before);
+      }
+    }
+    assert.equal(insert.mock.callCount(), 0);
+  } finally {
+    insert.mock.restore();
+  }
+  for (const value of [-9999999999.99, 9999999999.99, -12.34, 0, null, undefined]) {
+    const result = await request("/upload-confirmed", "POST", [{
+      dateiname: "valid-bound.pdf", ...Object.fromEntries(keys.map(key => [key, value])),
+    }]);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    try {
+      const saved = (await request(`/${result.body[0].id}`)).body;
+      for (const key of keys) assert.equal(saved[key], value ?? null);
+    } finally {
+      await request(`/${result.body[0].id}`, "DELETE");
+    }
+  }
+  assert.deepEqual(await snapshot(), before);
 });
 
 test("single invoice amount bounds reject overflow before writes and preserve signed nullable amounts", async () => {
