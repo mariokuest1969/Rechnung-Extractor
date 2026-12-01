@@ -541,8 +541,12 @@ router.get("/invoices/:id", async (req, res): Promise<void> => {
 
 // PATCH /invoices/:id
 // Inherit the numeric(12, 2) amount bounds from InvoiceUpdate before any DB write.
-// Null amounts and negative credit notes remain valid.
+// Cent precision is enforced here because PostgreSQL would otherwise round silently.
+// Null amounts, zero and negative credit notes remain valid.
 const singleUpdateBody = UpdateInvoiceBody.extend({
+  bruttoBetrag: UpdateInvoiceBody.shape.bruttoBetrag.refine(hasCentPrecision, precisionMessage),
+  steuerBetrag: UpdateInvoiceBody.shape.steuerBetrag.refine(hasCentPrecision, precisionMessage),
+  nettoBetrag: UpdateInvoiceBody.shape.nettoBetrag.refine(hasCentPrecision, precisionMessage),
   steuersatz: UpdateInvoiceBody.shape.steuersatz.refine(hasCentPrecision, precisionMessage),
   buchungskonto1Betrag: UpdateInvoiceBody.shape.buchungskonto1Betrag.refine(hasCentPrecision, precisionMessage),
   buchungskonto2Betrag: UpdateInvoiceBody.shape.buchungskonto2Betrag.refine(hasCentPrecision, precisionMessage),

@@ -649,7 +649,8 @@ test("single invoice amount bounds reject overflow before writes and preserve si
     try {
       for (const key of keys) {
         for (const value of [-10000000000, 10000000000, -1e100, 1e100,
-          -9999999999.999, 9999999999.999, "10000000000", true, {}, []]) {
+          -9999999999.999, 9999999999.999, 1.001, -12.345, 19.999, 0.005,
+          1e-7, -1e-7, 1e-20, "10000000000", true, {}, []]) {
           const result = await request(path, "PATCH", { [key]: value, freifeld1: "must not change" });
           assert.equal(result.status, 400, `${key}=${JSON.stringify(value)}`);
           assert.ok(result.body.error);
@@ -669,7 +670,7 @@ test("single invoice amount bounds reject overflow before writes and preserve si
     } finally {
       update.mock.restore();
     }
-    for (const value of [-9999999999.99, 9999999999.99, -12.34, 0, null]) {
+    for (const value of [-9999999999.99, 9999999999.99, -12.34, 0.01, -0.01, 0, null]) {
       const values = Object.fromEntries(keys.map(key => [key, value]));
       const result = await request(path, "PATCH", values);
       assert.equal(result.status, 200, JSON.stringify(values));
