@@ -805,3 +805,31 @@ test("client bounds fetch and response-body hangs, keeps successes and retries o
     }
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("selected PDFs download as one ZIP and invoices without files are listed, not silently dropped", async () => {
+  const { invoicesTable } = await import("./store");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const rows = await db.insert(invoicesTable).values([
+    { dateiname: "same.pdf", dropboxFileId: "/a/same.pdf" },
+    { dateiname: "same.pdf", dropboxFileId: "/b/same.pdf" },
+    { rechnungssteller: "Miete", rechnungsnummer: "M-1", herkunft: "manual" },
+  ]).returning({ id: invoicesTable.id });
+  const ids = rows.map(row => row.id);
+  const response = await fetch(url + "/pdf-zip", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/zip");
+  assert.equal(response.headers.get("x-included-count"), "2");
+  assert.equal(response.headers.get("x-missing-count"), "1");
+  const entries = unzipSync(new Uint8Array(await response.arrayBuffer()));
+  assert.deepEqual(Object.keys(entries).sort(), ["Hinweis_fehlende_Dateien.txt", "same (2).pdf", "same.pdf"]);
+  assert.equal(strFromU8(entries["same.pdf"]), "%PDF-reextract-status");
+  assert.match(strFromU8(entries["Hinweis_fehlende_Dateien.txt"]), /Miete · M-1/);
+
+  const onlyManual = await request("/pdf-zip", "POST", { ids: [ids[2]] });
+  assert.equal(onlyManual.status, 400);
+  assert.equal((await request("/pdf-zip", "POST", { ids: [ids[0], 99999999] })).status, 404);
+  assert.equal((await request("/pdf-zip", "POST", { ids: "1" })).status, 400);
+  assert.equal((await request("/pdf-zip", "POST", { ids: Array.from({ length: 201 }, (_, i) => i + 1) })).status, 400);
+});

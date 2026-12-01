@@ -22,6 +22,7 @@ import { syncDropbox, cleanupDropbox, downloadDropboxFile } from "../lib/dropbox
 import { DropboxAuthError } from "../lib/dropbox-connection";
 import { logger } from "../lib/logger";
 import { parseInvoiceId, parseInvoiceIds } from "../lib/invoice-ids";
+import { buildInvoiceZip, MAX_ZIP_BYTES, MAX_ZIP_INVOICES, zipEntryNames } from "../lib/invoice-zip";
 import { createReextractJob, readReextractJob, commitReextractJob, failReextractJob } from "../lib/reextract-jobs";
 import {
   getReextractErrorHttpStatus,
@@ -437,6 +438,63 @@ router.post("/invoices/bulk-delete", async (req, res): Promise<void> => {
   }
   const deleted = await db.delete(invoicesTable).where(inArray(invoicesTable.id, numericIds)).returning({ id: invoicesTable.id });
   res.json({ deleted: deleted.length });
+});
+
+// POST /invoices/pdf-zip — all selected original PDFs as one ZIP. Any download error aborts the whole ZIP.
+router.post("/invoices/pdf-zip", async (req, res): Promise<void> => {
+  const ids = parseInvoiceIds(req.body?.ids);
+  if (ids === null) { res.status(400).json({ error: "Bitte gültige Rechnungen auswählen." }); return; }
+  if (ids.length > MAX_ZIP_INVOICES) {
+    res.status(400).json({ error: `Bitte höchstens ${MAX_ZIP_INVOICES} Rechnungen auf einmal als ZIP herunterladen.` }); return;
+  }
+  const rows = await db.select().from(invoicesTable).where(inArray(invoicesTable.id, ids));
+  if (rows.length !== ids.length) {
+    res.status(404).json({ error: "Einige ausgewählte Rechnungen existieren nicht mehr. Bitte Liste neu laden." }); return;
+  }
+  const ordered = ids.map(id => rows.find(row => row.id === id)!);
+  const withFile = ordered.filter(row => row.dropboxFileId);
+  const missing = ordered.filter(row => !row.dropboxFileId);
+  if (withFile.length === 0) {
+    res.status(400).json({ error: "Keine der ausgewählten Rechnungen hat eine PDF-Datei (z. B. beleglose Buchungen)." }); return;
+  }
+  const names = zipEntryNames(withFile);
+  const files: { name: string; data: Uint8Array }[] = [];
+  let total = 0;
+  try {
+    for (let i = 0; i < withFile.length; i += 4) {
+      const batch = withFile.slice(i, i + 4);
+      const buffers = await Promise.all(batch.map(async row => {
+        try { return await downloadDropboxFile(row.dropboxFileId!); }
+        catch (err) { throw Object.assign(new Error("download failed", { cause: err }), { invoice: row }); }
+      }));
+      buffers.forEach((data, index) => {
+        total += data.length;
+        files.push({ name: names.get(batch[index].id)!, data });
+      });
+      if (total > MAX_ZIP_BYTES) {
+        res.status(413).json({ error: "Die ausgewählten Dateien sind zusammen größer als 250 MB. Bitte weniger Rechnungen auswählen." }); return;
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.cause instanceof DropboxAuthError) {
+      res.status(409).json({ error: err.cause.message, code: err.cause.code }); return;
+    }
+    const invoice = (err as { invoice?: { dateiname: string | null; id: number } }).invoice;
+    req.log.error({ err, id: invoice?.id }, "pdf-zip download failed");
+    res.status(502).json({ error: `Die Datei „${invoice?.dateiname ?? `Rechnung ${invoice?.id}`}“ konnte nicht aus Dropbox geladen werden. Es wurde kein ZIP erstellt.` });
+    return;
+  }
+  const note = missing.length
+    ? `Für folgende ausgewählte Einträge gibt es keine PDF-Datei:\r\n${missing.map(row => `- ${[row.rechnungssteller, row.rechnungsnummer, row.datum].filter(Boolean).join(" · ") || `Eintrag ${row.id}`}`).join("\r\n")}\r\n`
+    : undefined;
+  const zip = buildInvoiceZip(files, note);
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", `attachment; filename="Rechnungen_${stamp}.zip"`);
+  res.setHeader("Content-Length", zip.length);
+  res.setHeader("X-Included-Count", String(files.length));
+  res.setHeader("X-Missing-Count", String(missing.length));
+  res.send(zip);
 });
 
 // POST /invoices/dropbox-sync

@@ -503,6 +503,7 @@ export function InvoiceTable() {
   const [hiddenCols, setHiddenCols] = useState<Set<ColId>>(loadHiddenCols);
   const [colMenuOpen, setColMenuOpen] = useState(false);
   const [excelExporting, setExcelExporting] = useState(false);
+  const [zipDownloading, setZipDownloading] = useState(false);
   const colMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -929,6 +930,43 @@ export function InvoiceTable() {
     }
   };
 
+  const downloadSelectedPdfZip = async () => {
+    if (!selectedExportInvoices.length) {
+      toast.info("Bitte zuerst Rechnungen markieren.");
+      return;
+    }
+    setZipDownloading(true);
+    try {
+      const res = await fetch("/api/invoices/pdf-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedExportInvoices.map(invoice => invoice.id) }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "ZIP-Download fehlgeschlagen. Bitte erneut versuchen.");
+      }
+      const blob = await res.blob();
+      const filename = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "Rechnungen.zip";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const included = Number(res.headers.get("X-Included-Count") ?? 0);
+      const missing = Number(res.headers.get("X-Missing-Count") ?? 0);
+      toast.success(`${included} PDF-Datei${included !== 1 ? "en" : ""} als ZIP heruntergeladen` +
+        (missing ? ` – ${missing} Eintr${missing !== 1 ? "äge" : "ag"} ohne PDF (siehe Hinweis in der ZIP)` : ""));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "ZIP-Download fehlgeschlagen.");
+    } finally {
+      setZipDownloading(false);
+    }
+  };
+
   const exportPositions = async (format: "csv" | "xlsx") => {
     if (format === "xlsx") setExcelExporting(true);
     try {
@@ -1003,6 +1041,12 @@ export function InvoiceTable() {
               onClick={() => void exportSelectedInvoices("xlsx")} data-testid="export-selected-excel"
               title="Nur die markierten Rechnungen als Excel-Datei (.xlsx) exportieren">
               Auswahl als Excel ({selectedExportInvoices.length})
+            </Button>
+            <Button variant="outline" size="sm" disabled={!selectedExportInvoices.length || zipDownloading}
+              onClick={() => void downloadSelectedPdfZip()} data-testid="download-selected-zip"
+              title="Die PDF-Dateien der markierten Rechnungen gesammelt als ZIP herunterladen">
+              {zipDownloading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
+              PDFs als ZIP ({selectedExportInvoices.length})
             </Button>
             <Button variant="outline" size="sm" onClick={() => void exportPositions("csv")}>
               Positionen CSV

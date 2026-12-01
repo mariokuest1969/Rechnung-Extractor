@@ -8,4 +8,4 @@ import "./src/lib/reextract-jobs.test";
 import "../re2026/src/lib/regression.test";
 import "../re2026/src/lib/csv.test";
 import "../re2026/src/lib/article-summary.test";
-import "../re2026/src/lib/article-sort.test";
+import "../re2026/src/lib/article-sort.test";import "./src/lib/invoice-zip.test";
