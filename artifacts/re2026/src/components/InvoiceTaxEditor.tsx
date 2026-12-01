@@ -5,13 +5,15 @@ import { validateSingleNumber } from "@/lib/single-edit-validation";
 import { formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 
-export function InvoiceTaxEditor({ invoice, onSave, children }: {
+export function InvoiceTaxEditor({ invoice, onSave, onDirtyChange, children }: {
   invoice: Invoice;
+  onDirtyChange?: (dirty: boolean) => void;
   onSave: (data: InvoiceUpdate) => Promise<unknown>;
   children: ReactNode;
 }) {
   const [mode, setMode] = useState(invoice.steuerModus ?? "single");
-  const [draft, setDraft] = useState({ netto7: "", netto19: "", netto0: "" });
+  const [draft, setDraft] = useState(() => Object.fromEntries(SPLIT_NET_FIELDS.map(key =>
+    [key, invoice[key] == null ? "" : String(invoice[key])])) as { netto7: string; netto19: string; netto0: string });
   const [pending, setPending] = useState(false);
   const [serverError, setServerError] = useState<string>();
   useEffect(() => {
@@ -20,6 +22,12 @@ export function InvoiceTaxEditor({ invoice, onSave, children }: {
       [key, invoice[key] == null ? "" : String(invoice[key])])) as typeof draft);
     setServerError(undefined);
   }, [invoice.id, invoice.steuerModus, invoice.netto7, invoice.netto19, invoice.netto0]);
+
+  const storedMode = invoice.steuerModus ?? "single";
+  const dirty = mode !== storedMode || (mode === "split" && SPLIT_NET_FIELDS.some(key =>
+    draft[key] !== (invoice[key] == null ? "" : String(invoice[key]))));
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onDirtyChange?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   let calculated: ReturnType<typeof calculateTaxSplit> | undefined;
   let validationError: string | undefined;

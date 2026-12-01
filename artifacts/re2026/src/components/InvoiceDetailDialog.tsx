@@ -28,6 +28,7 @@ import { InvoiceStatusSelect } from "./InvoiceStatusSelect";
 import { InvoiceTaxEditor } from "./InvoiceTaxEditor";
 import { OriginBadge } from "./ManualBookingsBar";
 import { formatGermanDate, splitGross } from "@/lib/manual-booking";
+import { DiscardChangesDialog } from "./DiscardChangesDialog";
 import { FileText, Loader2, Crosshair, ChevronLeft, ChevronRight, X, Calculator } from "lucide-react";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -72,13 +73,15 @@ function DetailField({
   className = "",
   readOnly = false,
   noCapture = false,
+  onDirtyChange,
 }: {
   noCapture?: boolean;
+  onDirtyChange?: (key: string, dirty: boolean) => void;
   label: string;
   fieldKey: keyof Invoice;
   value: string | number | null | undefined;
   type?: "text" | "date";
-  onSave: (v: string | null) => void;
+  onSave: (v: string | null) => Promise<boolean | undefined> | void;
   captureField: keyof Invoice | null;
   onStartCapture: (k: keyof Invoice) => void;
   suggestions?: string[];
@@ -88,7 +91,19 @@ function DetailField({
   const [local, setLocal] = useState(value != null ? String(value) : "");
   const listId = useRef(`dl-${fieldKey}-${++_datalistCounter}`).current;
 
-  useEffect(() => { setLocal(value != null ? String(value) : ""); }, [value]);
+  const original = value != null ? String(value) : "";
+  // Bumped on every edit, so a slow earlier save cannot mark a newer draft as saved.
+  const revision = useRef(0);
+  const hasDraft = useRef(false);
+  // A draft is dirty while it differs from the stored value and has not been saved successfully.
+  // A refetch after an earlier save must not overwrite a newer unsaved or rejected draft.
+  useEffect(() => {
+    if (hasDraft.current) return;
+    revision.current++;
+    setLocal(original);
+    onDirtyChange?.(fieldKey, false);
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onDirtyChange?.(fieldKey, false), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isCapturing = captureField === fieldKey;
   const hasSuggestions = suggestions && suggestions.length > 0;
@@ -118,8 +133,22 @@ function DetailField({
         value={local}
         list={hasSuggestions ? listId : undefined}
         readOnly={readOnly}
-        onChange={(e) => { if (!readOnly) setLocal(e.target.value); }}
-        onBlur={() => { if (!readOnly) onSave(local.trim() || null); }}
+        onChange={(e) => {
+          if (readOnly) return;
+          revision.current++;
+          setLocal(e.target.value);
+          hasDraft.current = e.target.value !== original;
+          onDirtyChange?.(fieldKey, hasDraft.current);
+        }}
+        onBlur={async () => {
+          if (readOnly) return;
+          const submitted = revision.current;
+          const saved = await onSave(local.trim() || null);
+          if (saved !== false && revision.current === submitted) {
+            hasDraft.current = false;
+            onDirtyChange?.(fieldKey, false);
+          }
+        }}
         className={`border rounded px-2 py-1 text-sm bg-background focus:outline-none focus:ring-1 w-full transition-all ${
           readOnly
             ? "bg-muted/30 text-muted-foreground cursor-default border-border/50"
@@ -343,9 +372,42 @@ export function InvoiceDetailDialog({
   useEffect(() => { if (!open) setCaptureField(null); }, [open]);
   useEffect(() => { setCaptureField(null); }, [invoice?.steuerModus]);
 
-  const [taxError, setTaxError] = useState<string>();
+  // ── Unsaved/rejected draft tracking (single edit only) ─────────────────────
+  // Refs, not state: the close guard must see results of saves that finish in the same tick.
+  const dirtyFields = useRef(new Set<string>());
+  const pendingSaves = useRef(new Set<Promise<unknown>>());
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const markDirty = useCallback((key: string, dirty: boolean) => {
+    if (dirty) dirtyFields.current.add(key); else dirtyFields.current.delete(key);
+  }, []);
+  const track = useCallback(<T,>(promise: Promise<T>) => {
+    pendingSaves.current.add(promise);
+    void promise.finally(() => pendingSaves.current.delete(promise)).catch(() => {});
+    return promise;
+  }, []);
+
+  const [taxError, setTaxErrorState] = useState<string>();
+  const setTaxError = useCallback((error: string | undefined) => {
+    setTaxErrorState(error);
+    markDirty("steuersatz", !!error);
+  }, [markDirty]);
   const [taxDraft, setTaxDraft] = useState<string | undefined>();
-  useEffect(() => { setTaxError(undefined); setTaxDraft(undefined); }, [invoice?.id, open]);
+  useEffect(() => { setTaxError(undefined); setTaxDraft(undefined); }, [invoice?.id, open, setTaxError]);
+
+  const requestClose = useCallback(async () => {
+    // Commit a focused field first, exactly like clicking elsewhere would, then wait for saves.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && contentRef.current?.contains(active)) active.blur();
+    await Promise.allSettled([...pendingSaves.current]);
+    if (dirtyFields.current.size > 0) setConfirmDiscard(true);
+    else onOpenChange(false);
+  }, [onOpenChange]);
+  const discardAndClose = () => {
+    setConfirmDiscard(false);
+    dirtyFields.current.clear();
+    onOpenChange(false);
+  };
   const updateMutation = useUpdateInvoice({
     mutation: {
       onSuccess: () => {
@@ -419,7 +481,7 @@ export function InvoiceDetailDialog({
     if (!captureField || !invoice) return;
     const label = CAPTURE_FIELDS.find((f) => f.key === captureField)?.label ?? String(captureField);
     // For numeric capture fields, also trigger auto-calc if applicable
-    if (await handleUpdate(captureField, text)) {
+    if (await track(handleUpdate(captureField, text))) {
       toast.success(`"${text.slice(0, 40)}${text.length > 40 ? "…" : ""}" → ${label}`);
     }
     setCaptureField(null);
@@ -433,7 +495,8 @@ export function InvoiceDetailDialog({
     captureField,
     noCapture: (invoice.herkunft ?? "pdf") !== "pdf",
     onStartCapture: (k: keyof Invoice) => setCaptureField((prev) => (prev === k ? null : k)),
-    onSave: (v: string | null) => handleUpdate(key, v),
+    onSave: (v: string | null) => track(handleUpdate(key, v)),
+    onDirtyChange: markDirty,
   });
 
   const isPdf = (invoice.herkunft ?? "pdf") === "pdf";
@@ -443,8 +506,10 @@ export function InvoiceDetailDialog({
    const hasAutoCalc = invoice.steuerModus !== "split" && invoice.bruttoBetrag != null && invoice.steuersatz != null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(o) => { if (o) onOpenChange(true); else void requestClose(); }}>
       <DialogContent
+        ref={contentRef}
         className="max-w-[96vw] w-[96vw] h-[92vh] p-0 gap-0 flex overflow-hidden"
         onInteractOutside={(e) => e.preventDefault()}
       >
@@ -488,7 +553,7 @@ export function InvoiceDetailDialog({
               <p className="text-xs text-muted-foreground flex items-center gap-1.5">{isPdf ? "Rechnung" : "Buchung"} #{invoice.id} <OriginBadge herkunft={invoice.herkunft} vorlageId={invoice.wiederholungVorlageId} /></p>
             </div>
             <button
-              onClick={() => onOpenChange(false)}
+              onClick={() => void requestClose()}
               className="shrink-0 p-1 rounded hover:bg-muted/60 text-muted-foreground transition-colors mt-0.5"
               title="Schließen"
             >
@@ -501,7 +566,7 @@ export function InvoiceDetailDialog({
               <label className="text-xs font-medium text-muted-foreground">Bearbeitungsstatus</label>
               <InvoiceStatusSelect value={invoice.bearbeitungsstatus ?? "unreviewed"}
                 disabled={updateMutation.isPending}
-                onChange={value => { if (value) void handleUpdate("bearbeitungsstatus", value); }} />
+                onChange={value => { if (value) void track(handleUpdate("bearbeitungsstatus", value)); }} />
             </div>
             {isPdf && <DetailField label="Dateiname" value={invoice.dateiname} readOnly {...fieldProps("dateiname")} />}
             {/* Rechnungssteller */}
@@ -512,7 +577,7 @@ export function InvoiceDetailDialog({
                 <label className="text-xs font-medium text-muted-foreground">Lieferant</label>
                 <Select
                   value={invoice.lieferantId != null ? String(invoice.lieferantId) : "none"}
-                  onValueChange={(v) => handleUpdate("lieferantId", v === "none" ? null : v)}
+                  onValueChange={(v) => void track(handleUpdate("lieferantId", v === "none" ? null : v))}
                 >
                   <SelectTrigger className="h-8 text-sm">
                     <SelectValue placeholder="— keiner —" />
@@ -536,7 +601,8 @@ export function InvoiceDetailDialog({
 
             {/* Beträge */}
               <InvoiceTaxEditor key={`${invoice.id}-${open}`} invoice={invoice}
-                onSave={data => updateMutation.mutateAsync({ id: invoice.id, data })}>
+                onDirtyChange={(dirty) => markDirty("steueraufteilung", dirty)}
+                onSave={data => track(updateMutation.mutateAsync({ id: invoice.id, data }))}>
                 {/* Brutto + MwSt % row */}
                   <div className="grid gap-3 grid-cols-2">
                       <DetailField
@@ -547,7 +613,7 @@ export function InvoiceDetailDialog({
                       <MwStField
                         value={taxDraft ?? (invoice.steuersatz != null ? String(invoice.steuersatz) : null)}
                         error={taxError}
-                        onSave={(v) => handleUpdate("steuersatz", v)}
+                        onSave={(v) => track(handleUpdate("steuersatz", v))}
                         captureField={captureField}
                         onStartCapture={(k) => setCaptureField((prev) => (prev === k ? null : k))}
                         hasAutoCalc={hasAutoCalc}
@@ -607,5 +673,7 @@ export function InvoiceDetailDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <DiscardChangesDialog open={confirmDiscard} onKeepEditing={() => setConfirmDiscard(false)} onDiscard={discardAndClose} />
+    </>
   );
 }

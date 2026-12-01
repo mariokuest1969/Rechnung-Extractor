@@ -30,6 +30,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Trash2, Plus, ChevronDown } from "lucide-react";
+import { DiscardChangesDialog } from "./DiscardChangesDialog";
 
 interface BuchungszeileState {
   konto: string;
@@ -114,6 +115,9 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
   const isSingle = invoiceIds.length === 1 && !!singleInvoice;
   const [amountErrors, setAmountErrors] = useState<(string | undefined)[]>([]);
   const [initializedId, setInitializedId] = useState<number | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Stored values when the single booking was opened; drafts are compared against them.
+  const [baseline, setBaseline] = useState({ konto1: "", betrag1: "", konto2: "", betrag2: "", text: "" });
 
   useEffect(() => {
     if (isSingle && open && initializedId === singleInvoice?.id) return;
@@ -133,7 +137,15 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
         betrag: singleInvoice.buchungskonto2Betrag != null ? String(singleInvoice.buchungskonto2Betrag) : "",
       });
       setBuchungstext(singleInvoice.buchungstext ?? "");
+      setBaseline({
+        konto1: singleInvoice.buchungskonto1 ?? "",
+        betrag1: singleInvoice.buchungskonto1Betrag != null ? String(singleInvoice.buchungskonto1Betrag) : "",
+        konto2: singleInvoice.buchungskonto2 ?? "",
+        betrag2: singleInvoice.buchungskonto2Betrag != null ? String(singleInvoice.buchungskonto2Betrag) : "",
+        text: singleInvoice.buchungstext ?? "",
+      });
     } else if (!open) {
+      setConfirmDiscard(false);
       setInitializedId(null);
       setZeile1(emptyZeile());
       setZeile2(emptyZeile());
@@ -209,8 +221,21 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
 
   const isPending = bulkMutation.isPending || singleMutation.isPending;
 
+  // Only single bookings are guarded; bulk changes keep their previous behaviour.
+  const hasUnsavedSingleChanges = isSingle && (
+    amountErrors.some(Boolean) ||
+    zeile1.konto !== baseline.konto1 || zeile1.betrag !== baseline.betrag1 ||
+    zeile2.konto !== baseline.konto2 || zeile2.betrag !== baseline.betrag2 ||
+    buchungstext !== baseline.text
+  );
+  const requestOpenChange = (o: boolean) => {
+    if (!o && hasUnsavedSingleChanges) { setConfirmDiscard(true); return; }
+    onOpenChange(o);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -223,7 +248,8 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4">
+        {/* Locked while saving so a later success cannot close over newer edits. */}
+        <fieldset disabled={isPending} className="space-y-4">
           {/* Konto 1 */}
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
@@ -351,10 +377,10 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
               </div>
             )}
           </div>
-        </div>
+        </fieldset>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => requestOpenChange(false)}>
             Abbrechen
           </Button>
           <Button onClick={handleSave} disabled={isPending}>
@@ -363,5 +389,11 @@ export function BuchungsDialog({ open, onOpenChange, invoiceIds, singleInvoice }
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <DiscardChangesDialog
+      open={confirmDiscard}
+      onKeepEditing={() => setConfirmDiscard(false)}
+      onDiscard={() => { setConfirmDiscard(false); onOpenChange(false); }}
+    />
+    </>
   );
 }
