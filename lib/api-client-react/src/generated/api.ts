@@ -41,7 +41,7 @@ import type {
   DropboxCallbackInput,
   DropboxCleanupResult,
   DropboxConnectionStatus,
-  DropboxExclusion,
+  DropboxExclusionPage,
   DropboxExclusionSelection,
   DropboxLinkResponse,
   DropboxReconnectError,
@@ -59,6 +59,7 @@ import type {
   InvoiceUpdate,
   Lieferant,
   LieferantCreate,
+  ListDropboxExclusionsParams,
   ManualBookingInput,
   ReextractJobStarted,
   ReextractJobStatus
@@ -1349,17 +1350,27 @@ export const useUpdateSettings = <TError = ErrorType<ErrorResponse>,
       return useMutation(getUpdateSettingsMutationOptions(options), queryClient);
     }
 
-export const getListDropboxExclusionsUrl = () => {
+export const getListDropboxExclusionsUrl = (params?: ListDropboxExclusionsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/settings/dropbox-exclusions`
+  return stringifiedParams.length > 0 ? `/api/settings/dropbox-exclusions?${stringifiedParams}` : `/api/settings/dropbox-exclusions`
 }
 
-export const listDropboxExclusions = async ( options?: Parameters<typeof customFetch>[1]): Promise<DropboxExclusion[]> => {
+/**
+ * @summary Search and page through persistently excluded Dropbox files
+ */
+export const listDropboxExclusions = async (params?: ListDropboxExclusionsParams, options?: Parameters<typeof customFetch>[1]): Promise<DropboxExclusionPage> => {
 
-  return customFetch<DropboxExclusion[]>(getListDropboxExclusionsUrl(),
+  return customFetch<DropboxExclusionPage>(getListDropboxExclusionsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -1372,23 +1383,23 @@ export const listDropboxExclusions = async ( options?: Parameters<typeof customF
 
 
 
-export const getListDropboxExclusionsQueryKey = () => {
+export const getListDropboxExclusionsQueryKey = (params?: ListDropboxExclusionsParams,) => {
     return [
-    `/api/settings/dropbox-exclusions`
+    `/api/settings/dropbox-exclusions`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListDropboxExclusionsQueryOptions = <TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export const getListDropboxExclusionsQueryOptions = <TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<ErrorResponse>>(params?: ListDropboxExclusionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListDropboxExclusionsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListDropboxExclusionsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDropboxExclusions>>> = ({ signal }) => listDropboxExclusions({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDropboxExclusions>>> = ({ signal }) => listDropboxExclusions(params, { signal, ...requestOptions });
 
 
 
@@ -1398,11 +1409,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListDropboxExclusionsQueryResult = NonNullable<Awaited<ReturnType<typeof listDropboxExclusions>>>
-export type ListDropboxExclusionsQueryError = ErrorType<unknown>
+export type ListDropboxExclusionsQueryError = ErrorType<ErrorResponse>
 
 
-export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<unknown>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>> & Pick<
+export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<ErrorResponse>>(
+ params: undefined |  ListDropboxExclusionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listDropboxExclusions>>,
           TError,
@@ -1411,8 +1422,8 @@ export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listD
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>> & Pick<
+export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<ErrorResponse>>(
+ params?: ListDropboxExclusionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listDropboxExclusions>>,
           TError,
@@ -1421,17 +1432,20 @@ export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listD
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<ErrorResponse>>(
+ params?: ListDropboxExclusionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Search and page through persistently excluded Dropbox files
+ */
 
-export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export function useListDropboxExclusions<TData = Awaited<ReturnType<typeof listDropboxExclusions>>, TError = ErrorType<ErrorResponse>>(
+ params?: ListDropboxExclusionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDropboxExclusions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListDropboxExclusionsQueryOptions(options)
+  const queryOptions = getListDropboxExclusionsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -747,12 +747,34 @@ export const UpdateSettingsResponse = zod.object({
 })
 
 
-export const ListDropboxExclusionsResponseItem = zod.object({
+/**
+ * @summary Search and page through persistently excluded Dropbox files
+ */
+export const listDropboxExclusionsQuerySearchMax = 200;
+
+export const listDropboxExclusionsQueryPageDefault = 1;
+
+export const listDropboxExclusionsQueryPageSizeDefault = 25;
+export const listDropboxExclusionsQueryPageSizeMax = 100;
+
+
+
+export const ListDropboxExclusionsQueryParams = zod.object({
+  "search": zod.coerce.string().max(listDropboxExclusionsQuerySearchMax).optional().describe('Literal, case-insensitive match against filename or Dropbox file ID'),
+  "page": zod.coerce.number().int().min(1).default(listDropboxExclusionsQueryPageDefault),
+  "pageSize": zod.coerce.number().int().min(1).max(listDropboxExclusionsQueryPageSizeMax).default(listDropboxExclusionsQueryPageSizeDefault)
+})
+
+export const ListDropboxExclusionsResponse = zod.object({
+  "items": zod.array(zod.object({
   "fileId": zod.string(),
   "filename": zod.string().nullable(),
   "excludedAt": zod.string()
+})),
+  "total": zod.number().int().describe('Number of exclusions matching the search'),
+  "page": zod.number().int(),
+  "pageSize": zod.number().int()
 })
-export const ListDropboxExclusionsResponse = zod.array(ListDropboxExclusionsResponseItem)
 
 
 export const releaseDropboxExclusionBodyFileIdMax = 1024;

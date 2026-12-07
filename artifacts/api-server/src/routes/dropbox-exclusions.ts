@@ -1,28 +1,53 @@
 import { Router, type IRouter } from "express";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, settingsTable } from "@workspace/db";
-import { ListDropboxExclusionsResponse, ReleaseDropboxExclusionBody } from "@workspace/api-zod";
+import { ListDropboxExclusionsQueryParams, ListDropboxExclusionsResponse, ReleaseDropboxExclusionBody } from "@workspace/api-zod";
 import { duplicateExclusionPrefix } from "../lib/invoice-duplicates";
 
 const router: IRouter = Router();
 
-router.get("/settings/dropbox-exclusions", async (_req, res): Promise<void> => {
+// Stored values are JSON ({ filename }) or the legacy marker "1"; only a string filename counts.
+const storedFilename = sql<string | null>`CASE WHEN pg_input_is_valid(${settingsTable.value}, 'jsonb') THEN
+  CASE WHEN jsonb_typeof(${settingsTable.value}::jsonb -> 'filename') = 'string'
+    THEN ${settingsTable.value}::jsonb ->> 'filename' END END`;
+
+router.get("/settings/dropbox-exclusions", async (req, res): Promise<void> => {
+  const query = ListDropboxExclusionsQueryParams.safeParse(req.query);
+  if (!query.success) {
+    res.status(400).json({ error: "Ungültige Suche oder Seitenangabe." });
+    return;
+  }
+  const { page, pageSize } = query.data;
+  const search = query.data.search?.trim().toLowerCase() ?? "";
+  const fileId = sql`substr(${settingsTable.key}, ${duplicateExclusionPrefix.length + 1})`;
   // Literal prefix comparison: underscores in the namespace are not LIKE wildcards.
-  const rows = await db.select().from(settingsTable)
-    .where(sql`left(${settingsTable.key}, ${duplicateExclusionPrefix.length}) = ${duplicateExclusionPrefix}`)
-    .orderBy(desc(settingsTable.updatedAt), settingsTable.key);
-  res.json(ListDropboxExclusionsResponse.parse(rows.map(row => {
-    let filename: string | null = null;
-    try {
-      const value = JSON.parse(row.value);
-      if (typeof value?.filename === "string") filename = value.filename;
-    } catch { /* Legacy exclusions stored "1"; the Dropbox ID remains reviewable. */ }
-    return {
+  const conditions = [sql`left(${settingsTable.key}, ${duplicateExclusionPrefix.length}) = ${duplicateExclusionPrefix}`];
+  // strpos keeps user input literal, so % and _ in filenames are not wildcards.
+  if (search) conditions.push(sql`(strpos(lower(${fileId}), ${search}) > 0 OR strpos(lower(coalesce(${storedFilename}, '')), ${search}) > 0)`);
+  const where = and(...conditions);
+
+  const result = await db.transaction(async tx => {
+    const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(settingsTable).where(where);
+    // After a release the last page can become empty; show the new last page instead.
+    const lastPage = Math.max(1, Math.ceil(total / pageSize));
+    const currentPage = Math.min(page, lastPage);
+    const rows = await tx.select({ key: settingsTable.key, filename: storedFilename, updatedAt: settingsTable.updatedAt })
+      .from(settingsTable).where(where)
+      .orderBy(desc(settingsTable.updatedAt), settingsTable.key)
+      .limit(pageSize).offset((currentPage - 1) * pageSize);
+    return { total, currentPage, rows };
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+
+  res.json(ListDropboxExclusionsResponse.parse({
+    items: result.rows.map(row => ({
       fileId: row.key.slice(duplicateExclusionPrefix.length),
-      filename,
+      filename: row.filename,
       excludedAt: row.updatedAt.toISOString(),
-    };
-  })));
+    })),
+    total: result.total,
+    page: result.currentPage,
+    pageSize,
+  }));
 });
 
 router.post("/settings/dropbox-exclusions/release", async (req, res): Promise<void> => {

@@ -171,6 +171,14 @@ export interface DropboxExclusion {
   excludedAt: string;
 }
 
+export interface DropboxExclusionPage {
+  items: DropboxExclusion[];
+  /** Number of exclusions matching the search */
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface DropboxExclusionSelection {
   /**
      * @minLength 1
@@ -584,4 +592,21 @@ export type ReextractJobStatus = {
 export interface ErrorResponse {
   error: string;
 }
+
+export type ListDropboxExclusionsParams = {
+/**
+ * Literal, case-insensitive match against filename or Dropbox file ID
+ * @maxLength 200
+ */
+search?: string;
+/**
+ * @minimum 1
+ */
+page?: number;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+pageSize?: number;
+};
 

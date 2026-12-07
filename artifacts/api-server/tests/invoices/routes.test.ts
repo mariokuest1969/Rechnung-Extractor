@@ -39,7 +39,7 @@ test("exclusions list supports legacy entries and releases only the selected fil
     "dropbox_token", "not-a-real-token",
   ]);
   const base = `http://127.0.0.1:${address.port}/settings/dropbox-exclusions`;
-  const list = await (await fetch(base)).json();
+  const list = (await (await fetch(base)).json()).items;
   assert.equal(list.length, 2);
   assert.equal(list.find((row: any) => row.fileId === "legacy-id").filename, null);
   assert.equal(list.find((row: any) => row.fileId === "new-id").filename, "review.pdf");
@@ -52,9 +52,58 @@ test("exclusions list supports legacy entries and releases only the selected fil
   assert.equal((await release({ fileId: "dropbox_token" })).status, 404);
   assert.equal((await release({ fileId: "legacy-id" })).status, 204);
   assert.equal((await release({ fileId: "legacy-id" })).status, 404);
-  const remaining = await (await fetch(base)).json();
+  const remaining = (await (await fetch(base)).json()).items;
   assert.deepEqual(remaining.map((row: any) => row.fileId), ["new-id"]);
   assert.equal((await client.query("SELECT value FROM settings WHERE key='dropbox_token'")).rows[0].value, "not-a-real-token");
+  await client.query("DELETE FROM settings");
+});
+test("exclusions list searches literally and pages on the server", async () => {
+  const prefix = "dropbox_duplicate_excluded:";
+  const values: string[] = [];
+  const params: string[] = [];
+  for (let i = 0; i < 30; i++) {
+    params.push(`($${values.length + 1},$${values.length + 2},now() - interval '${i} minutes')`);
+    values.push(prefix + `id:${String(i).padStart(2, "0")}`, JSON.stringify({ filename: `Rechnung_${i}.pdf` }));
+  }
+  values.push(prefix + "id:legacy", "1", prefix + "id:broken", "{not json", prefix + "id:numeric", JSON.stringify({ filename: 42 }));
+  params.push(`($${values.length - 5},$${values.length - 4},now() - interval '1 hour')`,
+    `($${values.length - 3},$${values.length - 2},now() - interval '2 hours')`,
+    `($${values.length - 1},$${values.length},now() - interval '3 hours')`);
+  values.push("dropbox_folder", "Rechnung_secret");
+  params.push(`($${values.length - 1},$${values.length},now())`);
+  await client.query(`INSERT INTO settings (key,value,updated_at) VALUES ${params.join(",")}`, values);
+  const base = `http://127.0.0.1:${address.port}/settings/dropbox-exclusions`;
+  const get = async (query: string) => {
+    const response = await fetch(`${base}?${query}`);
+    return { status: response.status, body: await response.json() };
+  };
+
+  const first = await get("pageSize=10");
+  assert.equal(first.status, 200);
+  assert.equal(first.body.total, 33);
+  assert.equal(first.body.page, 1);
+  assert.deepEqual(first.body.items.map((row: any) => row.fileId).slice(0, 2), ["id:00", "id:01"]);
+  const last = await get("pageSize=10&page=4");
+  assert.deepEqual(last.body.items.map((row: any) => row.fileId), ["id:legacy", "id:broken", "id:numeric"]);
+  assert.deepEqual(last.body.items.map((row: any) => row.filename), [null, null, null]);
+  // Pages past the end clamp to the last page instead of showing an empty list.
+  const beyond = await get("pageSize=10&page=99");
+  assert.equal(beyond.body.page, 4);
+  assert.equal(beyond.body.items.length, 3);
+
+  const byName = await get("search=" + encodeURIComponent("rechnung_1"));
+  assert.equal(byName.body.total, 11); // Rechnung_1 and Rechnung_10..19
+  const byId = await get("search=" + encodeURIComponent("ID:LEG"));
+  assert.deepEqual(byId.body.items.map((row: any) => row.fileId), ["id:legacy"]);
+  // % and _ are literal characters, not LIKE wildcards; JSON keys and other settings never match.
+  assert.equal((await get("search=%25")).body.total, 0);
+  assert.equal((await get("search=filename")).body.total, 0);
+  assert.equal((await get("search=secret")).body.total, 0);
+  assert.equal((await get("search=42")).body.total, 0);
+
+  assert.equal((await get("page=0")).status, 400);
+  assert.equal((await get("pageSize=101")).status, 400);
+  assert.equal((await get("search=" + "x".repeat(201))).status, 400);
   await client.query("DELETE FROM settings");
 });
 test("duplicate review and deletion retain originals and atomically suppress Dropbox reimport", async () => {
