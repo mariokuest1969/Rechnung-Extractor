@@ -7,6 +7,7 @@ const invoice = (value: string): Invoice => ({
   id: 1, createdAt: "2026-01-01T00:00:00Z",
   dateiname: value, rechnungssteller: value, datum: value,
   rechnungsnummer: value, waehrung: value, bemerkung: value,
+  buchungstext: value, buchungskonto1: value, buchungskonto2: value,
   bruttoBetrag: -119.5, nettoBetrag: -100, steuerBetrag: -19.5, steuersatz: 0,
   positionen: [{
     positionsnummer: value, beschreibung: value, einheit: value,
@@ -58,6 +59,7 @@ for (const value of [
     const positions = await download(() => exportInvoicePositionsToCSV([data]));
     assert.equal(invoices.content.slice(invoices.content.indexOf("\n") + 1),
       [safe, safe, safe, safe, "-119,5", "0", "-19,5", "-100", value ? safe : "EUR", safe,
+        "PDF", "Nur eingelesen – nicht geprüft", safe, safe, "", safe, "",
         "Einzelsteuer / ohne Aufteilung", "", "", "", "", "", ""].map(quoted).join(";"));
     assert.equal(positions.content.slice(positions.content.indexOf("\n") + 1),
       [safe, safe, safe, safe, safe, safe, -2, safe, -50.25, 0, -100.5, -119.595, safe].map(quoted).join(";"));
@@ -74,7 +76,7 @@ for (const value of [
 test("missing invoice amounts stay empty and positionless invoices do not download", async () => {
   const data: Invoice = { id: 1, createdAt: "2026-01-01" };
   const output = await download(() => exportInvoicesToCSV([data]));
-  assert.ok(output.content.endsWith('\n"";"";"";"";"";"";"";"";"EUR";"";"Einzelsteuer / ohne Aufteilung";"";"";"";"";"";""'));
+  assert.ok(output.content.endsWith('\n"";"";"";"";"";"";"";"";"EUR";"";"PDF";"Nur eingelesen – nicht geprüft";"";"";"";"";"";"Einzelsteuer / ohne Aufteilung";"";"";"";"";"";""'));
   const empty = await download(() => exportInvoicePositionsToCSV([data]));
   assert.equal(empty.result, 0);
   assert.equal(empty.clicked, false);
