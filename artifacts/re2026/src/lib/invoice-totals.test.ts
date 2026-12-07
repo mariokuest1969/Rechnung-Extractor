@@ -22,3 +22,17 @@ test("invoice totals group by month in cents and report missing values instead o
   assert.equal(total.sums.brutto, 219.4);
   assert.deepEqual(total.currencies, ["CHF", "EUR"]);
 });
+
+test("monthly totals export lists each month, the grand total and missing amounts as numbers", async () => {
+  const { createMonthlyTotalsRows, MONTHLY_TOTALS_HEADERS } = await import("./invoice-totals-export");
+  const rows = createMonthlyTotalsRows([
+    { datum: "2026-02-03", bruttoBetrag: 11.9, steuerBetrag: 1.9, nettoBetrag: 10 },
+    { datum: "2026-01-31", bruttoBetrag: 0.2, steuerBetrag: null, nettoBetrag: 0.2, waehrung: "CHF" },
+  ]);
+  assert.equal(MONTHLY_TOTALS_HEADERS.length, rows[0].length);
+  assert.deepEqual(rows.map(r => r[0]), ["Januar 2026", "Februar 2026", "Gesamtsumme"]);
+  assert.deepEqual(rows[2].slice(1, 5), [2, 12.1, 1.9, 10.2]);
+  assert.equal(rows[1][11], "EUR");
+  assert.match(String(rows[0][12]), /Steuer: 1/);
+  assert.match(String(rows[2][12]), /Steuer: 1.*gemischte Währungen/);
+});

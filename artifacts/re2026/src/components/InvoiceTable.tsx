@@ -81,7 +81,7 @@ import {
 } from "@/components/ui/select";
 import { exportInvoicePositionsToCSV, exportInvoicesToCSV } from "@/lib/csv";
 import { InvoiceTotalsFooter } from "@/components/InvoiceTotalsFooter";
-import { exportInvoicePositionsToXLSX, exportInvoicesToXLSX } from "@/lib/xlsx-export";
+import { exportInvoicePositionsToXLSX, exportInvoicesToXLSX, exportMonthlyTotalsToXLSX } from "@/lib/xlsx-export";
 import {
   createBulkReextractBlock,
   processSequentially,
@@ -919,6 +919,23 @@ export function InvoiceTable() {
     }
   };
 
+  // Same invoices as the totals rows under the list: marked rows, otherwise all shown rows.
+  const exportMonthlyTotals = async () => {
+    if (!totalsInvoices.length) {
+      toast.info("Keine Rechnungen für Monatssummen vorhanden.");
+      return;
+    }
+    setExcelExporting(true);
+    try {
+      await exportMonthlyTotalsToXLSX(totalsInvoices);
+      toast.success(`Monatssummen für ${totalsInvoices.length} ${totalsInvoices !== displayInvoices ? "markierte " : ""}Rechnung${totalsInvoices.length !== 1 ? "en" : ""} exportiert`);
+    } catch {
+      toast.error("Export der Monatssummen fehlgeschlagen. Bitte erneut versuchen.");
+    } finally {
+      setExcelExporting(false);
+    }
+  };
+
   const exportSelectedInvoices = async (format: "csv" | "xlsx") => {
     if (!selectedExportInvoices.length) {
       toast.info("Bitte zuerst Rechnungen markieren.");
@@ -1059,6 +1076,11 @@ export function InvoiceTable() {
             </Button>
             <Button variant="outline" size="sm" disabled={excelExporting} onClick={() => void exportPositions("xlsx")}>
               Positionen Excel
+            </Button>
+            <Button variant="outline" size="sm" disabled={excelExporting || !totalsInvoices.length}
+              onClick={() => void exportMonthlyTotals()} data-testid="export-monthly-totals"
+              title="Monatssummen und Gesamtsumme als Excel-Datei – markierte Rechnungen, sonst alle angezeigten">
+              Monatssummen Excel
             </Button>
 
             {/* ── Column picker ─────────────────────────────────────────── */}

@@ -3,6 +3,8 @@ import writeExcelFile, { type SheetData } from "write-excel-file/browser";
 import type { Invoice } from "@workspace/api-client-react";
 import { TAX_EXPORT_HEADERS, invoiceTaxExportValues } from "./invoice-tax-export";
 import { createPositionExportObjects } from "./position-export";
+import type { TotalsInvoice } from "./invoice-totals";
+import { MONTHLY_TOTALS_HEADERS, createMonthlyTotalsRows } from "./invoice-totals-export";
 import { articleExportFilename, type ArticleExportTable, type ArticleView } from "./article-summary-export";
 
 export function createArticleExcelSheet(table: ArticleExportTable, view: ArticleView) {
@@ -87,6 +89,26 @@ export async function exportInvoicesToXLSX(invoices: Invoice[]): Promise<void> {
   await writeExcelFile(data, options).toFile(
     `rechnungen_export_${new Date().toISOString().split("T")[0]}.xlsx`
   );
+}
+
+export async function exportMonthlyTotalsToXLSX(invoices: TotalsInvoice[]): Promise<void> {
+  const rows = createMonthlyTotalsRows(invoices);
+  const data: SheetData = [
+    MONTHLY_TOTALS_HEADERS.map(value => ({ value, type: String, fontWeight: "bold" as const })),
+    ...rows.map((row, index) => row.map(value => ({
+      ...(typeof value === "number"
+        ? { value, type: Number, format: "#,##0.00" }
+        : { value, type: String }),
+      ...(index === rows.length - 1 ? { fontWeight: "bold" as const } : {}),
+    }))),
+  ];
+  // Count column is an integer, not a currency amount.
+  for (const row of data.slice(1)) if (row[1]) Object.assign(row[1], { format: "0" });
+  await writeExcelFile(data, {
+    sheet: "Monatssummen",
+    stickyRowsCount: 1,
+    columns: [18, 12, 14, 14, 14, 14, 14, 14, 14, 14, 14, 12, 60].map(width => ({ width })),
+  }).toFile(`monatssummen_${new Date().toISOString().split("T")[0]}.xlsx`);
 }
 
 export function createPositionExcelSheet(invoices: Invoice[]) {
