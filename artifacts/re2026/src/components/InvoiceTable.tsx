@@ -80,6 +80,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { exportInvoicePositionsToCSV, exportInvoicesToCSV } from "@/lib/csv";
+import { InvoiceTotalsFooter } from "@/components/InvoiceTotalsFooter";
 import { exportInvoicePositionsToXLSX, exportInvoicesToXLSX } from "@/lib/xlsx-export";
 import {
   createBulkReextractBlock,
@@ -634,6 +635,11 @@ export function InvoiceTable() {
   const allIds = useMemo(() => displayInvoices.map((i) => i.id), [displayInvoices]);
   const allChecked = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someChecked = selected.size > 0 && !allChecked;
+  // Totals follow the visible marked rows; without a marking they cover every visible row.
+  const totalsInvoices = useMemo(() => {
+    const marked = displayInvoices.filter(inv => selected.has(inv.id));
+    return marked.length > 0 ? marked : displayInvoices;
+  }, [displayInvoices, selected]);
 
   const toggle = (id: number) =>
     setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -1585,6 +1591,11 @@ export function InvoiceTable() {
                 );
               })}
             </tbody>
+            <InvoiceTotalsFooter
+              invoices={totalsInvoices}
+              columns={orderedVisibleCols}
+              selectionActive={totalsInvoices !== displayInvoices}
+            />
           </table>
         </div>
       </div>
